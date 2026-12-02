@@ -9,6 +9,7 @@ alone, switches VRChat between the official Android version (Lepton) and the PCV
   today, not the final one. Do not tune it in 0.8.x (no DFR levels, CPU/VRAM/thread/FEX knobs, extra env vars). A later
   change needs A/B data from the Frame against his values (our notes: `tmp/research/`; his: his repo's `tools/`,
   `portable/`, `docs/`). Our work is isolation, install, switching and the panel.
+- The PCVR launch wrapper also disables Wine's `tabtip.exe` touch keyboard helper while preserving other DLL overrides.
 - Users install only ji10me's versions. Syncing a new ji10me release is done by hand (his release format is not fixed
   yet); see "Syncing ji10me" below. Third-party builds are installed by the user with `setup --dfr/--video/--mf FILE`.
 
@@ -84,6 +85,9 @@ On the headset: `~/.local/lib/frame-vrc` (tool), `~/.local/share/frame-vrc/` (`c
   `frame-vrc doctor` (ends `all set`), `tools/flow-check.sh community|official|clean`. With the game running,
   flow-check also checks the private FEX, the FEXServer socket and the thread layout. `frame-vrc dfrtest on` shows
   eye dots and writes DXVK's GazeVRS log; turn it off afterwards.
+- Pending Frame A/B test for `WINE_CPU_TOPOLOGY`: compare the current runtime baseline with the old 8- and 16-CPU
+  layouts at the same resolution and in the same worlds. Check login and world entry, frame times, memory use, and
+  whether each layout changes which threads receive ji10me's affinity settings. Leave the topology override out for now.
 - Logs: `PROTON_LOG=1` in front of `%command%` once → `~/steam-438100.log`; `~/.local/share/frame-vrc/runtime/session.log`;
   VRChat's `output_log_*.txt` in the prefix (`AntiCheat Session Begin: Success`).
 

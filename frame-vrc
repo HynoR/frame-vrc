@@ -8,7 +8,7 @@
 # Experimental (Ji10me PCVR Edit)", the PC build. Which build is on disk is Steam's business: frame-vrc never moves game
 # files or starts downloads. Everything frame-vrc adds is for VRChat only; Steam's FEX-Emu and other games are untouched.
 set -euo pipefail
-VERSION=0.8.1-rc1
+VERSION=0.8.1
 repo=HynoR/frame-vrc
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 lib=$here/lib
@@ -127,6 +127,7 @@ mf_pkg=$data/mf
 mf_files=mf.dll
 mf_tested="3695700fc9373ba390c540c4825e49616bfd653036e268f9ccb6a246f40a5b92
 e27eac345fb9ecb4f577490abde5b7ed2858b92dd963221564f8e72f0312e2b1"
+mf_ji10me_037=e4c80315b6d1bc9ad80c1ec3a19ec0247d7435082d18a0f8938bd00577c398e0
 # The runtime is ji10me's tested setup (SteamFrame_Standalone_PCVR_VRChat 0.3.7; MIT parts in lib/ji10me): FEX and DXVK
 # settings, Vulkan thunks, DFR and video in the private FEX's emulator.json (lib/fex-runtime.py), and his session
 # supervisor with the eye-tracking bridge in $runtime. frame-vrc only installs it and switches versions.
@@ -488,31 +489,59 @@ tool_ready() {
   local f; f=$(dep_state_flags "$1")
   [[ -n $f ]] && ((f & 4)) && ! ((f & ~(4 | 2 | 64)))
 }
-# the mf.dll the copy should have: the audio fix for the Proton it was built for, else Proton's own
+# Choose the audio fix against the copy's original DLL, even after Steam updates its Proton.
 mf_want() {
   refresh_paths
   local m=files/lib/wine/x86_64-windows/mf.dll
-  if [[ -f $mf_pkg/mf.dll ]] && grep -qxF "$(sha "$proton_exp/$m")" <<<"$mf_tested"; then echo "$mf_pkg/mf.dll"; else echo "$proton_exp/$m"; fi
+  local base=$proton_exp/$m tested=$mf_tested
+  if [[ ${1:-} != fresh && -f $dfr_dir/proton ]]; then
+    if [[ -f $dfr_dir/dxvk-orig/mf.dll ]]; then
+      base=$dfr_dir/dxvk-orig/mf.dll
+    elif ! cmp -s "$dfr_dir/version" "$proton_exp/version"; then
+      # Legacy copies did not save the original. Recognize the already installed ji10me fix.
+      base=$dfr_dir/$m
+      tested+=$'\n'$mf_ji10me_037
+    fi
+  fi
+  if [[ -f $mf_pkg/mf.dll ]] && grep -qxF "$(sha "$base")" <<<"$tested"; then echo "$mf_pkg/mf.dll"; else echo "$base"; fi
 }
-# ok, old (Steam updated Proton Experimental, or a new DFR or audio package), missing
+# ok, old (a new DFR or audio package), or missing. Steam's updates leave the copy in place.
 dfr_state() {
   refresh_paths
   local dx=files/lib/wine/dxvk/x86_64-windows
   if [[ ! -f $dfr_dir/proton ]]; then echo missing
-  elif cmp -s "$dfr_dir/version" "$proton_exp/version" && cmp -s "$dfr_dir/$dx/d3d11.dll" "$dfr_pkg/d3d11.dll" &&
+  elif cmp -s "$dfr_dir/$dx/d3d11.dll" "$dfr_pkg/d3d11.dll" &&
        cmp -s "$dfr_dir/$dx/dxgi.dll" "$dfr_pkg/dxgi.dll" &&
        cmp -s "$dfr_dir/files/lib/wine/x86_64-windows/mf.dll" "$(mf_want)"; then echo ok
   else echo old; fi
 }
-# Copied again when Steam updated Proton Experimental or the package changed; the original DLLs kept in dxvk-orig/.
+# Preserve an existing Proton build. Update the runtime DLLs in place via atomic renames.
 dfr_copy() {
   refresh_paths
-  local dx=files/lib/wine/dxvk/x86_64-windows
-  [[ -d $proton_exp ]] || die "Proton Experimental not installed: frame-vrc install-deps"
-  if [[ $(dfr_state) == ok ]]; then
+  local dx=files/lib/wine/dxvk/x86_64-windows m=files/lib/wine/x86_64-windows/mf.dll
+  local state; state=$(dfr_state)
+  if [[ $state != missing ]]; then
+    if [[ $state == old ]]; then (
+      quit_first
+      local name audio stage; audio=$(mf_want)
+      [[ -f $audio ]] || die "the existing Proton copy is missing mf.dll"
+      stage=$(mktemp -d "$dfr_dir/.dll-update.XXXXXX") || die "could not stage Proton DLLs"
+      trap 'rm -rf "$stage"' EXIT
+      for name in $dfr_files; do
+        cp "$dfr_pkg/$name" "$stage/$name" || die "could not stage $name"
+      done
+      if [[ $audio != "$dfr_dir/$m" ]]; then
+        cp "$audio" "$stage/mf.dll" || die "could not stage mf.dll"
+      fi
+      for name in $dfr_files; do
+        mv -f "$stage/$name" "$dfr_dir/$dx/$name" || die "could not update $name"
+      done
+      if [[ -f $stage/mf.dll ]]; then mv -f "$stage/mf.dll" "$dfr_dir/$m" || die "could not update mf.dll"; fi
+    ) || die "could not update the existing Proton copy"; fi
     grep -qF "\"$dfr_name\"" "$dfr_dir/compatibilitytool.vdf" || dfr_vdf "$dfr_dir"  # an older frame-vrc's name
     return 0
   fi
+  [[ -d $proton_exp ]] || die "Proton Experimental not installed: frame-vrc install-deps"
   quit_first
   tool_ready 1493710 || die "Steam is updating Proton Experimental (or it is incomplete): wait until Steam is done, then again"
   local free; free=$(df -Pm "$HOME" | awk 'NR==2{print $4}')
@@ -525,8 +554,8 @@ dfr_copy() {
   mv "$dfr_dir.new/$dx/d3d11.dll" "$dfr_dir.new/$dx/dxgi.dll" "$dfr_dir.new/dxvk-orig/"
   cp "$dfr_pkg/d3d11.dll" "$dfr_pkg/dxgi.dll" "$dfr_dir.new/$dx/"
   # ji10me's audio fix (Proton links the prefix's mf.dll to the copy's)
-  local m=files/lib/wine/x86_64-windows/mf.dll
-  if [[ $(mf_want) != "$proton_exp/$m" ]]; then rm -f "$dfr_dir.new/$m"; cp "$mf_pkg/mf.dll" "$dfr_dir.new/$m"; fi
+  cp "$proton_exp/$m" "$dfr_dir.new/dxvk-orig/mf.dll"
+  if [[ $(mf_want fresh) == "$mf_pkg/mf.dll" ]]; then rm -f "$dfr_dir.new/$m"; cp "$mf_pkg/mf.dll" "$dfr_dir.new/$m"; fi
   dfr_vdf "$dfr_dir.new"
   rm -rf "$dfr_dir"; mv "$dfr_dir.new" "$dfr_dir"
 }

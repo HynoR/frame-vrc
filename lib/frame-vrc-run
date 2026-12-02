@@ -14,7 +14,20 @@ for a; do [[ $a == */compatibilitytools.d/frame-vrc-dfr/proton ]] && ours=1; don
 
 # Steam's FEX-Emu stays as Valve ships it; only this launch uses the private copy.
 args=()
-for a; do [[ $a == */steamapps/common/FEX-Emu/fex-compat-tool ]] && a=$data/fex/fex-compat-tool; args+=("$a"); done
+vrchat_launcher=false
+default_window_size=true
+for a; do
+  case $a in
+    */steamapps/common/FEX-Emu/fex-compat-tool) a=$data/fex/fex-compat-tool ;;
+    launch.exe|*/launch.exe) vrchat_launcher=true ;;
+    --no-vr|-screen-width|-screen-width=*|-screen-height|-screen-height=*) default_window_size=false ;;
+  esac
+  args+=("$a")
+done
+# Steam uses launch.exe for both modes and adds --no-vr for Desktop. Shrink the desktop mirror in VR.
+if [[ ${SteamAppId:-} == 438100 ]] && $vrchat_launcher && $default_window_size; then
+  args+=(-screen-width 100 -screen-height 100)
+fi
 set -- "${args[@]}"
 
 # As ji10me's launch.py: FEX's config and data in the game's prefix, its own FEXServer (not one Steam's FEX-Emu
@@ -30,6 +43,8 @@ export FEX_SERVERSOCKETPATH=frame-vrc-vrchat
 # ji10me 0.3.7: VRChat's Unity 6 GC can stop with "SuspendThread loop failed" under FEX with Proton 11 fsync/ntsync,
 # behind a dialog the headset never shows (VRChat freezes at login or joining a world); wineserver sync passed his tests.
 export PROTON_NO_FSYNC=1 PROTON_NO_ESYNC=1 PROTON_NO_NTSYNC=1
+# Disable Wine's touch keyboard helper. Wine uses the last override for a module.
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}tabtip.exe=d"
 paths=() IFS=:
 for p in ${STEAM_COMPAT_TOOL_PATHS:-}; do [[ $p == */steamapps/common/FEX-Emu ]] && p=$data/fex; paths+=("$p"); done
 STEAM_COMPAT_TOOL_PATHS="${paths[*]}"
